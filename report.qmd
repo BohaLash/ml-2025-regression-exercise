@@ -1,0 +1,290 @@
+---
+title: "Звіт про побудову та оцінку моделей регресії"
+subtitle: "Аналіз даних ml_2025"
+author: "Богдан Лашко"
+date: today
+format:
+  html:
+    theme: flatly
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+  pdf:
+    pdf-engine: xelatex
+    mainfont: "Georgia"      # Georgia є на кожному Mac і чудово підтримує кирилицю
+    sansfont: "Arial"
+    geometry:
+      - top=20mm
+      - bottom=20mm
+      - left=20mm
+      - right=20mm
+    toc: true
+    toc-depth: 3
+execute:
+  echo: true
+  warning: false
+---
+
+## Вступ
+
+Цей звіт присвячений розв'язанню задачі регресії на основі наданих даних `ml_2025_trainval.csv`. 
+Метою є побудова моделі для прогнозування цільової змінної $y$ за двома ознаками: `feature1` та `feature2`.
+
+У роботі реалізовано та порівняно дві моделі:
+
+1. Базова гребенева регресія (Ridge) по обох ознаках.
+2. Гребенева регресія з додаванням поліноміальних ознак другого степеня (квадрати ознак та їхній попарний добуток).
+
+Якість моделей оцінюється за метрикою **Mean Absolute Error (MAE)**.
+
+```{python}
+#| label: setup
+#| include: false
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, PolynomialFeatures
+from sklearn.linear_model import RidgeCV
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import mean_absolute_error
+
+# Налаштування стилю графіків
+sns.set_theme(style="whitegrid")
+```
+
+## 1. Аналіз вхідних даних (EDA)
+
+Завантажимо дані та проведемо первинний аналіз їхньої структури та основних статистичних характеристик.
+
+```{python}
+#| label: load-data
+trainval_df = pd.read_csv("data/ml_2025_trainval.csv")
+test_df = pd.read_csv("data/ml_2025_test.csv")
+```
+
+### Основні статистичні показники
+Нижче наведено описову статистику для навчальної вибірки:
+
+```{python}
+#| label: tbl-stats
+#| tbl-cap: "Описова статистика вхідних даних"
+from IPython.display import Markdown
+Markdown(trainval_df[['feature1', 'feature2', 'y']].describe().to_markdown())
+```
+
+### Розподіл ознак та цільової змінної
+Візуалізуємо розподіл ознак та зв'язок між ними для виявлення можливих нелінійних закономірностей.
+
+```{python}
+#| label: fig-distributions
+#| fig-cap: "Розподіл ознак та цільової змінної"
+#| fig-width: 10
+#| fig-height: 8
+
+fig, axes = plt.subplots(2, 2, figsize=(10, 8))
+sns.histplot(trainval_df['feature1'], kde=True, ax=axes[0, 0], color='blue')
+axes[0, 0].set_title('Розподіл feature1')
+
+sns.histplot(trainval_df['feature2'], kde=True, ax=axes[0, 1], color='green')
+axes[0, 1].set_title('Розподіл feature2')
+
+sns.histplot(trainval_df['y'], kde=True, ax=axes[1, 0], color='red')
+axes[1, 0].set_title('Розподіл цільової змінної y')
+
+sns.scatterplot(data=trainval_df, x='feature1', y='feature2', hue='y', palette='viridis', ax=axes[1, 1])
+axes[1, 1].set_title("Зв'язок між ознаками")
+
+plt.tight_layout()
+plt.show()
+```
+
+## 2. Підготовка даних та моделювання
+
+Розділимо дані на навчальну та валідаційну вибірки у співвідношенні 80/20 довільним чином (з фіксацією `random_state` для відтворюваності результатів).
+
+```{python}
+#| label: split-data
+X = trainval_df[['feature1', 'feature2']]
+y = trainval_df['y']
+
+X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.2, random_state=42)
+```
+
+Для обох моделей застосовано масштабування ознак (`StandardScaler`) та крос-валідацію (`RidgeCV`) для автоматичного підбору оптимального коефіцієнта регуляризації $\alpha$.
+
+### Навчання моделей
+
+#### Модель 1: Базова Ridge регресія
+```{python}
+#| label: train-model-1
+
+model_base = Pipeline(
+    [
+        ("scaler", StandardScaler()),
+        ("ridge", RidgeCV(alphas=np.logspace(-3, 3, 100), cv=5)),
+    ]
+)
+
+model_base.fit(X_train, y_train);
+```
+
+>Структура моделі: StandardScaler -> RidgeCV
+
+::: {.content-visible when-format="html"}
+```{python}
+#| echo: false
+model_base
+```
+:::
+
+#### Модель 2: Поліноміальна Ridge регресія (степінь 2)
+```{python}
+#| label: train-model-2
+
+model_poly = Pipeline(
+    [
+        ("poly", PolynomialFeatures(degree=2, include_bias=False)),
+        ("scaler", StandardScaler()),
+        ("ridge", RidgeCV(alphas=np.logspace(-3, 3, 100), cv=5)),
+    ]
+)
+
+model_poly.fit(X_train, y_train);
+```
+
+>Структура моделі: PolynomialFeatures(degree=2) -> StandardScaler -> RidgeCV
+
+::: {.content-visible when-format="html"}
+```{python}
+#| echo: false
+model_poly
+```
+:::
+
+## 3. Результати та порівняння моделей
+
+Оцінимо якість прогнозів обох моделей на навчальній та валідаційній вибірках за допомогою метрики MAE.
+
+```{python}
+#| label: evaluate-models
+
+# Прогнози
+y_train_base = model_base.predict(X_train)
+y_val_base = model_base.predict(X_val)
+
+y_train_poly = model_poly.predict(X_train)
+y_val_poly = model_poly.predict(X_val)
+
+# MAE
+mae_train_base = mean_absolute_error(y_train, y_train_base)
+mae_val_base = mean_absolute_error(y_val, y_val_base)
+
+mae_train_poly = mean_absolute_error(y_train, y_train_poly)
+mae_val_poly = mean_absolute_error(y_val, y_val_poly)
+
+# Таблиця результатів
+results_data = {
+    "Модель": ["Базова Ridge", "Поліноміальна Ridge (deg=2)"],
+    "MAE (Train)": [mae_train_base, mae_train_poly],
+    "MAE (Val)": [mae_val_base, mae_val_poly],
+    "Підібране Alpha": [model_base.named_steps['ridge'].alpha_, model_poly.named_steps['ridge'].alpha_]
+}
+results_df = pd.DataFrame(results_data)
+```
+
+```{python}
+#| label: tbl-results
+#| tbl-cap: "Порівняння якості моделей за метрикою MAE"
+Markdown(results_df.to_markdown(index=False))
+```
+
+```{python}
+#| label: select-best
+#| include: false
+best_model = model_base if mae_val_base < mae_val_poly else model_poly
+best_model_name = "Базова Ridge" if best_model == model_base else "Поліноміальна Ridge (deg=2)"
+```
+
+За результатами оцінки на валідаційній вибірці, найкращу якість демонструє **`{python} best_model_name`** з MAE = **`{python} f"{min(mae_val_base, mae_val_poly):.4f}"`**.
+
+## 4. Аналіз помилок (залишків)
+
+Побудуємо графіки залишків ($y_{actual} - y_{pred}$) для обох моделей, щоб перевірити наявність систематичних відхилень у прогнозах.
+
+```{python}
+#| label: fig-residuals
+#| fig-cap: "Аналіз розподілу залишків моделей"
+#| fig-width: 10
+#| fig-height: 8
+
+residuals_base = y_val - y_val_base
+residuals_poly = y_val - y_val_poly
+
+fig, axes = plt.subplots(2, 2, figsize=(10, 8))
+
+# Гістограми залишків
+sns.histplot(residuals_base, kde=True, ax=axes[0, 0], color='purple')
+axes[0, 0].set_title('Залишки: Базова модель')
+axes[0, 0].set_xlabel('Помилка')
+
+sns.histplot(residuals_poly, kde=True, ax=axes[0, 1], color='orange')
+axes[0, 1].set_title('Залишки: Поліноміальна модель')
+axes[0, 1].set_xlabel('Помилка')
+
+# Залишки проти прогнозованих значень
+axes[1, 0].scatter(y_val_base, residuals_base, alpha=0.6, color='purple')
+axes[1, 0].axhline(0, color='black', linestyle='--')
+axes[1, 0].set_title('Залишки vs Прогнози (Базова)')
+axes[1, 0].set_xlabel('Прогноз')
+axes[1, 0].set_ylabel('Залишок')
+
+axes[1, 1].scatter(y_val_poly, residuals_poly, alpha=0.6, color='orange')
+axes[1, 1].axhline(0, color='black', linestyle='--')
+axes[1, 1].set_title('Залишки vs Прогнози (Поліноміальна)')
+axes[1, 1].set_xlabel('Прогноз')
+axes[1, 1].set_ylabel('Залишок')
+
+plt.tight_layout()
+plt.show()
+```
+
+### Висновки з аналізу залишків
+* Якщо розподіл помилок близький до нормального з центром у нулі, це вказує на відсутність зміщення моделі.
+* Наявність структури (наприклад, U-подібної форми) на графіку «Залишки vs Прогнози» для базової моделі свідчить про те, що лінійна модель не здатна повністю вловити криволінійні закономірності в даних.
+* Порівняння розкиду залишків дозволяє візуально підтвердити, яка з моделей є більш стабільною на нових спостереженнях.
+
+## 5. Генерація прогнозу для тестових даних
+
+Використовуючи обрану найкращу модель, побудуємо прогнози для тестового набору `ml_2025_test.csv` та збережемо їх у файл для відправки.
+
+```{python}
+#| label: test-predictions
+# Перевірка наявності потрібних колонок у тестовому файлі
+if "feature1" in test_df.columns and "feature2" in test_df.columns:
+    X_test = test_df[["feature1", "feature2"]]
+    test_preds = best_model.predict(X_test)
+
+    # Формування фінального датафрейму
+    id_col = (
+        "id"
+        if "id" in test_df.columns
+        else ("index" if "index" in test_df.columns else None)
+    )
+    submission = pd.DataFrame()
+
+    if id_col:
+        submission[id_col] = test_df[id_col]
+    else:
+        submission["id"] = test_df.index
+
+    submission["y"] = test_preds
+    submission.to_csv("data/ml_2025_submission.csv", index=False)
+    print("Файл прогнозів 'ml_2025_submission.csv' успішно згенеровано.")
+else:
+    print("Помилка: Тестовий файл не містить необхідних ознак.")
+```
