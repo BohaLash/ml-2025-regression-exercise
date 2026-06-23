@@ -6,7 +6,7 @@
 
 ## TLDR;
 
-Див. звіт [report.html](report.html).
+Див. звіт [report.html](https://bohalash.github.io/ml-2025-regression-exercise/report.html).
 
 ## Структура проєкту | Project structure
 
